@@ -23,6 +23,12 @@ function loadServiceAccount(env) {
   return JSON.parse(env.FIREBASE_SERVICE_ACCOUNT);
 }
 
+// Worker 의 시간대는 UTC 라서 한국 0시(UTC 전날 15시) 크론에서 날짜가 하루 이르게 읽힌다.
+// getDate()/getMonth() 가 한국 날짜를 돌려주도록 시각을 옮긴다(실행 환경 시간대와 무관).
+function koreaNow(now = new Date()) {
+  return new Date(now.getTime() + (9 * 60 + now.getTimezoneOffset()) * 60000);
+}
+
 async function syncReportConfig({ env, projectId, tokenMode, emulatorHost }) {
   let serviceAccount;
   let accessToken = 'owner';
@@ -31,7 +37,7 @@ async function syncReportConfig({ env, projectId, tokenMode, emulatorHost }) {
     accessToken = await getAccessToken(serviceAccount);
   }
   const current = await getDoc({ path: 'config/app', projectId, accessToken, emulatorHost }) || {};
-  const next = resolveReportConfig(current);
+  const next = resolveReportConfig(current, koreaNow());
   await writeDoc({
     path: 'config/app',
     projectId,

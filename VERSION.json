@@ -1,9 +1,10 @@
 {
   "name": "Congregation Field Service Group Kit",
-  "version": "2026.10.26-installer-v2.5",
-  "date": "2026-10-26",
+  "version": "2026.11.30-installer-v2.6",
+  "date": "2026-11-30",
   "channel": "distribution",
   "notes": [
+    "Fix: members could not submit field service reports (\"Missing or insufficient permissions\") on the first day of the report window — the server computed the report period with UTC dates (one day late); it now uses Korea time. Run 업데이트 to apply",
     "New: 우리 집단 소식 posts can now carry photo/poster attachments (editor: 🖼️ 사진/이미지 추가 on a saved post; members see images under the text). Rules updated — run 업데이트 to apply",
     "Fix: 집단 편성표 [성원 앱에 게시] failed with \"편성표 이미지를 만들지 못했습니다\" (SVG image build) — fixed; members saw \"내용이 없습니다\" until re-published",
     "Fix: saving a 회중 광고 post failed with a permissions error because the rules did not allow the post expiry date (expiresAt) — rules updated; existing installs get it on 업데이트",
