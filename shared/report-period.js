@@ -42,7 +42,7 @@ export function deadlineLabel(period) {
   const parsed = parsePeriod(period);
   if (!parsed) return '';
   const month = parsed.month === 12 ? 1 : parsed.month + 1;
-  return `${month}월 6일`;
+  return `${month}월 10일`;
 }
 
 export function resolveReportConfig(config = {}, date = new Date()) {

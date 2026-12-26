@@ -1,9 +1,10 @@
 {
   "name": "Congregation Field Service Group Kit",
-  "version": "2026.12.26-installer-v2.7",
+  "version": "2026.12.26-installer-v2.8",
   "date": "2026-12-26",
   "channel": "distribution",
   "notes": [
+    "Fix: the \"report window closed\" message showed a deadline of the 6th while reporting stays open until the 10th — now shows the 10th. Run 업데이트 to apply",
     "Fix (year change): past months could reappear on 평일 집회 임명표 as upcoming months (e.g. last July shown again in January), January weeks sorted before December, and the title always said 2026 — weeks are now dated from when the schedule was saved, and month tabs are grouped by year. Run 업데이트 before January to apply",
     "Fix: members could not submit field service reports (\"Missing or insufficient permissions\") on the first day of the report window — the server computed the report period with UTC dates (one day late); it now uses Korea time. Run 업데이트 to apply",
     "New: 우리 집단 소식 posts can now carry photo/poster attachments (editor: 🖼️ 사진/이미지 추가 on a saved post; members see images under the text). Rules updated — run 업데이트 to apply",
