@@ -18,10 +18,10 @@ import {
   markCongItemSeen
 } from './cong-board.js';
 import {
-  buildNewNoticeMessage, getNewNotices, markNoticeSeen, readSeenNotices, writeSeenNotices
+  buildNewNoticeMessage, getNewNotices, markNoticeSeen, noticeUpdatedAtMillis, readSeenNotices, writeSeenNotices
 } from './notice-new.js';
 import { isDeprecatedNoticeKey } from './notice-labels.js';
-import { DUP_NAMES, resolveAssigneeGroup, weekSortKey } from './mwb-parse.js';
+import { DUP_NAMES, resolveAssigneeGroup, weekSortKey, yearOfMonth, isWeekActive } from './mwb-parse.js';
 import { numberedTitle } from './talk-titles.js';
 import { backButtonHtml, topbarHtml } from './mobile-nav.js';
 import { buildHistoryEntry, buildScreenUrl, normalizeHistoryEntry } from './history-nav.js';
@@ -1846,16 +1846,6 @@ function readingHtml(reading) {
   return `<span class="reading-body"><span class="reading-label">${esc(label.trim())} :</span> <span class="reading-range">${esc(range)}</span></span>`;
 }
 
-// 월 활성 여부: 현재월·직전월·미래월은 유지, 그 이전은 만료(익월 말일 지나면 숨김)
-function monthActive(m) {
-  const mn = Number(m);
-  if (!mn) return true;
-  let d = mn - (new Date().getMonth() + 1);
-  while (d > 6) d -= 12;
-  while (d < -6) d += 12;
-  return d >= -1;
-}
-
 // 우측 임명(사회자·시작하는 기도는 미임명이라도 항상 슬롯 표시 + 그 외 meta)
 function metaSideHtml(w, names) {
   const mm = {};
@@ -1884,8 +1874,10 @@ async function openMidMeetingDetail(n) {
   }
   const monthOf = (w) => { const m = /(\d{1,2})월/.exec(w.date || ''); return m ? m[1] : ''; };
   const names = groupMemberNames();
+  const savedMs = noticeUpdatedAtMillis(n.updatedAt);
+  const savedAt = savedMs ? new Date(savedMs) : new Date();
   const weeks = parseMidMeeting(n.body)
-    .filter((w) => monthActive(monthOf(w))) // 익월 말일 지난 월 자동 숨김
+    .filter((w) => isWeekActive(w.date, new Date(), savedAt)) // 익월 말일 지난 월 자동 숨김
     .sort((a, b) => weekSortKey(a.date) - weekSortKey(b.date));
   const months = [...new Set(weeks.map(monthOf).filter(Boolean))];
   const nowMonth = String(new Date().getMonth() + 1);
@@ -1916,10 +1908,7 @@ async function openMidMeetingDetail(n) {
   const render = () => {
     const multi = months.length > 1;
     const shown = multi ? weeks.filter((w) => monthOf(w) === selected) : weeks;
-    const tabs = multi
-      ? `<div class="month-tabs">${months.map((m) =>
-          `<button class="month-tab ${m === selected ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}월</button>`).join('')}</div>`
-      : '';
+    const tabs = multi ? monthTabsHtml(months, selected) : '';
     shell(`
       ${subHeader(n.title, { showHome: true })}
       <h1>${esc(n.title)}</h1>
@@ -1938,13 +1927,36 @@ async function openMidMeetingDetail(n) {
   render();
 }
 
+// 월 탭: 해를 넘기면 연도별로 묶어 "2026년 11월 12월 · 2027년 1월" 처럼 보여준다
+function monthTabsHtml(months, selected) {
+  const button = (m) =>
+    `<button class="month-tab ${m === selected ? 'on' : ''}" data-m="${esc(m)}">${esc(m)}월</button>`;
+  const groups = [];
+  months.forEach((m) => {
+    const year = yearOfMonth(m);
+    const last = groups[groups.length - 1];
+    if (last && last.year === year) last.months.push(m);
+    else groups.push({ year, months: [m] });
+  });
+  const inner = groups.length < 2
+    ? months.map(button).join('')
+    : groups.map((g) =>
+      `<div class="month-year-group"><span class="month-year">${g.year}년</span>${g.months.map(button).join('')}</div>`).join('');
+  return `<div class="month-tabs">${inner}</div>`;
+}
+
 function midMeetingPaperTitle(weeks) {
   const months = [...new Set(weeks
     .map((w) => { const m = /(\d{1,2})월/.exec(w.date || ''); return m ? Number(m[1]) : null; })
     .filter((x) => x != null))];
-  if (!months.length) return '2026년 평일 집회 계획표';
-  const label = months.length === 1 ? `${months[0]}월` : `${months[0]}~${months[months.length - 1]}월`;
-  return `2026년 ${label} 평일 집회 계획표`;
+  if (!months.length) return `${new Date().getFullYear()}년 평일 집회 계획표`;
+  const first = months[0];
+  const last = months[months.length - 1];
+  const y1 = yearOfMonth(first);
+  const y2 = yearOfMonth(last);
+  if (months.length === 1) return `${y1}년 ${first}월 평일 집회 계획표`;
+  const label = y1 === y2 ? `${y1}년 ${first}~${last}월` : `${y1}년 ${first}월~${y2}년 ${last}월`;
+  return `${label} 평일 집회 계획표`;
 }
 
 function sectionClass(title) {

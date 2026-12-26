@@ -12,7 +12,8 @@ import {
   buildCongItemPayload, buildCongItemSoftDeletePayload, congItemPreview, sortCongItems,
   defaultNoticeExpiryDate, dateInputValue, dateFromInput
 } from './cong-board.js';
-import { parseMwbWeeks, buildMidBodyAll, parseMidBody, mergeWeeks, pruneExpired, weekSortKey } from './mwb-parse.js';
+import { parseMwbWeeks, buildMidBodyAll, parseMidBody, mergeWeeks, pruneExpired, weekSortKey, isWeekActive } from './mwb-parse.js';
+import { noticeUpdatedAtMillis } from './notice-new.js';
 import { titleByNo, noByTitle, numberedTitle, isRetiredTalkNo, RETIRED_FROM } from './talk-titles.js';
 import { defaultDutyData, parseDutyData, buildDutyHtml, buildDutyPlain } from './duty.js';
 import {
@@ -278,7 +279,11 @@ async function mwbBuilderScreen(msg = '') {
     shell(`<p class="eyebrow">${esc(whoLabel())}</p><h1>평일 집회 프로그램</h1><p class="lead muted">현재 임명표 불러오는 중…</p>`);
     try {
       const s = await getDoc(doc(db, 'notices', 'mid'));
-      mwbState.weeks = s.exists() ? parseMidBody(s.data().body || '') : [];
+      const data = s.exists() ? s.data() : {};
+      const savedMs = noticeUpdatedAtMillis(data.updatedAt);
+      const savedAt = savedMs ? new Date(savedMs) : new Date();
+      // 지난 주는 편집 목록에 올리지 않는다(다시 저장하면 앞으로 올 주로 되살아남)
+      mwbState.weeks = parseMidBody(data.body || '').filter((w) => isWeekActive(w.date, new Date(), savedAt));
     } catch { mwbState.weeks = []; }
     mwbState.loaded = true;
   }

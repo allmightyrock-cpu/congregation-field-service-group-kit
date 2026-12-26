@@ -158,10 +158,32 @@ export function parseMidBody(body) {
   });
 }
 
-// 월(첫 숫자) 정렬 키
-export function weekSortKey(date) {
+// 주 날짜에는 연도가 없다 → 기준일에서 앞뒤 6개월 안의 달로 본다(pruneExpired 와 같은 기준).
+// 해가 바뀌는 구간(11·12월 → 1월)의 정렬과 연도 표시에 쓴다.
+export function monthOffset(month, base = new Date()) {
+  let d = Number(month) - (base.getMonth() + 1);
+  while (d > 6) d -= 12;
+  while (d < -6) d += 12;
+  return d;
+}
+
+export function yearOfMonth(month, base = new Date()) {
+  return new Date(base.getFullYear(), base.getMonth() + monthOffset(month, base), 1).getFullYear();
+}
+
+// 정렬 키: 기준 달과의 거리(첫 번째 월) → 일
+export function weekSortKey(date, base = new Date()) {
   const m = /(\d+)월\s*(\d+)/.exec(date || '');
-  return m ? Number(m[1]) * 100 + Number(m[2]) : 9999;
+  return m ? monthOffset(m[1], base) * 100 + Number(m[2]) : 99999;
+}
+
+// 지난 주 숨김: 저장한 날(savedAt) 기준으로 그 주의 연·월을 정한 뒤 오늘(now)과 비교한다.
+// 오늘 기준으로만 보면 6개월 넘게 지난 달이 '앞으로 올 달'로 되살아난다.
+export function isWeekActive(date, now = new Date(), savedAt = now) {
+  const m = /(\d{1,2})월/.exec(date || '');
+  if (!m) return true;
+  const index = savedAt.getFullYear() * 12 + savedAt.getMonth() + monthOffset(m[1], savedAt);
+  return index >= now.getFullYear() * 12 + now.getMonth() - 1;
 }
 
 // 만료 월 제거: 현재월·직전월·미래월만 유지(익월 말일 지난 달 삭제). currentMonth=1~12.
@@ -213,11 +235,11 @@ export function resolveAssigneeGroup(name, sectionTitle, partTitle) {
 }
 
 // 기존 주 + 새 주 병합(같은 날짜=새 구조로 대체하되 배정 이름 보존) 후 월/일 정렬
-export function mergeWeeks(existing, incoming) {
+export function mergeWeeks(existing, incoming, base = new Date()) {
   const byDate = new Map(existing.map((w) => [w.date, w]));
   for (const w of incoming) {
     const prev = byDate.get(w.date);
     byDate.set(w.date, prev ? carryNames(w, prev) : w);
   }
-  return [...byDate.values()].sort((a, b) => weekSortKey(a.date) - weekSortKey(b.date));
+  return [...byDate.values()].sort((a, b) => weekSortKey(a.date, base) - weekSortKey(b.date, base));
 }

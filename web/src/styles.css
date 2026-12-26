@@ -2465,6 +2465,8 @@ h2.sec { font-size: 16px; color: #66788a; margin: 26px 0 10px; }
 .month-tab { min-height: 44px; padding: 8px 18px; border: 2px solid #cbd3dd; background: #fff; color: #52606d; border-radius: 999px; font-size: 17px; font-weight: 800; cursor: pointer; }
 .month-tab.on { border-color: var(--accent); background: #e9f6ee; color: var(--accent); }
 .month-tab:active { transform: translateY(1px); }
+.month-year-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 12px; }
+.month-year { color: #52606d; font-size: 16px; font-weight: 800; }
 
 /* ---- 출판물 신청 부수 (고정) ---- */
 .pub-summary {
