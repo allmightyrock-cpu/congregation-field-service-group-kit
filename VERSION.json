@@ -1,9 +1,10 @@
 {
   "name": "Congregation Field Service Group Kit",
-  "version": "2026.12.26-installer-v2.8",
-  "date": "2026-12-26",
+  "version": "2027.01.02-installer-v2.9",
+  "date": "2027-01-02",
   "channel": "distribution",
   "notes": [
+    "New design (jw.org style): bottom navigation bar, hamburger menu, new-notice strip, and 내 임명 찾기 (your own assignments by date). Fix: back button from 나의 임명 returned to home; the new-notice strip did not show on first open. The group name is shown large on the home and inner screens; the report name list and the back button are restyled; back from a name-confirm screen or a group-news post now goes one step back. Removed member names from default templates. Run 업데이트 to apply",
     "Fix: the \"report window closed\" message showed a deadline of the 6th while reporting stays open until the 10th — now shows the 10th. Run 업데이트 to apply",
     "Fix (year change): past months could reappear on 평일 집회 임명표 as upcoming months (e.g. last July shown again in January), January weeks sorted before December, and the title always said 2026 — weeks are now dated from when the schedule was saved, and month tabs are grouped by year. Run 업데이트 before January to apply",
     "Fix: members could not submit field service reports (\"Missing or insufficient permissions\") on the first day of the report window — the server computed the report period with UTC dates (one day late); it now uses Korea time. Run 업데이트 to apply",

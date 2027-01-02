@@ -213,18 +213,10 @@ function carryNames(incoming, prev) {
 }
 
 // ── 동명이인(같은 이름·다른 집단) 집단 판정 ──────────────────────────
-// 임명표엔 이름만 표시하되, 어느 집단 사람인지는 (섹션·파트)로 규칙 판정.
-// 예) 김영일: 형제(휴먼빌2) / 자매(휴먼빌1)
-//   - '야외 봉사에 힘쓰십시오' 섹션: '연설'=형제, 그 외 파트=자매
-//   - 그 밖 섹션(성경의 보물·그리스도인 생활 등)=형제
-const DUP_NAME_GROUP_RULES = {
-  '김영일': (sectionTitle, partTitle) => {
-    if (/야외\s*봉사/.test(sectionTitle || '')) {
-      return /연설/.test(partTitle || '') ? 'human2' : 'human1';
-    }
-    return 'human2';
-  }
-};
+// 임명표엔 이름만 표시하되, 어느 집단 사람인지는 (섹션·파트)로 규칙 판정합니다.
+// 공개 배포본에는 규칙을 비워 둡니다. 필요하면 회중 상황에 맞게 추가하세요. 예)
+//   '홍길동': (sectionTitle, partTitle) => (/야외\s*봉사/.test(sectionTitle || '') ? 'group1' : 'group2')
+const DUP_NAME_GROUP_RULES = {};
 // 동명이인으로 등록된 이름 목록(공백 제거 기준)
 export const DUP_NAMES = Object.keys(DUP_NAME_GROUP_RULES);
 // 이 (섹션,파트) 임명이 속한 집단 key 반환. 규칙 없으면 null.

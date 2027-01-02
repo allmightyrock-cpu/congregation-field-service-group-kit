@@ -6,7 +6,8 @@ const BACK_LABELS = {
   home: '← 홈으로 돌아가기',
   names: '← 이름 다시 선택',
   list: '← 목록으로 돌아가기',
-  member: '← 성원 화면'
+  member: '← 성원 화면',
+  assignments: '← 나의 임명'
 };
 
 export function topbarHtml(title, options = {}) {
@@ -20,5 +21,5 @@ export function topbarHtml(title, options = {}) {
 }
 
 export function backButtonHtml(kind = 'home', id = 'back') {
-  return `<button class="link-back" id="${esc(id)}" type="button">${esc(BACK_LABELS[kind] || BACK_LABELS.home)}</button>`;
+  return `<button class="link-back" id="${esc(id)}" data-back="${esc(kind)}" type="button">${esc(BACK_LABELS[kind] || BACK_LABELS.home)}</button>`;
 }

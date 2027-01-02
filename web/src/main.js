@@ -23,6 +23,8 @@ import {
 import { isDeprecatedNoticeKey } from './notice-labels.js';
 import { DUP_NAMES, resolveAssigneeGroup, weekSortKey, yearOfMonth, isWeekActive } from './mwb-parse.js';
 import { numberedTitle } from './talk-titles.js';
+import { parseDutyData } from './duty.js';
+import { findMyAssignments } from './my-assignments.js';
 import { backButtonHtml, topbarHtml } from './mobile-nav.js';
 import { buildHistoryEntry, buildScreenUrl, normalizeHistoryEntry } from './history-nav.js';
 import { todayDailyTextUrl, todayDateLabel } from './daily-bible.js';
@@ -69,7 +71,90 @@ function withTimeout(promise, ms, label) {
   ]);
 }
 
-function shell(inner) { app.innerHTML = `<section class="shell">${inner}</section>`; }
+// 하단 탭 바 — 지금 화면이 속한 탭. 홈은 screenHome 이 직접 그리므로 ''
+let bottomNavKey = '';
+let tabRootScreen = false; // 하단 탭에서 바로 여는 첫 화면 — 상단 뒤로 버튼 없음
+function bottomNavKeyFor(screen, params = {}) {
+  if (screen === 'home' || screen === 'adminLogin') return '';
+  if (['names', 'reportForm', 'reportDone'].includes(screen)) return 'report';
+  if (['assignmentHub', 'meetingAssignmentHub', 'myAssignments'].includes(screen)) return 'assignments';
+  if (screen === 'jwScript') return 'tools';
+  if (screen === 'noticeDetail' && ['mid', 'talk', 'duty'].includes(params.key)) return 'assignments';
+  if (screen === 'noticeDetail' && params.key === 'roster') return 'groups';
+  return 'notices';
+}
+function shell(inner) {
+  const body = `<section class="shell">${inner}</section>`;
+  const withTabs = !!(bottomNavKey && state.g);
+  app.innerHTML = withTabs
+    ? `<div class="fsg-app has-bottomnav has-tabbar ${tabRootScreen ? 'is-tab-root' : ''}"><div class="fsg-desk">${siteTopHtml(bottomNavKey)}</div>${body}${drawerHtml()}${bottomNavHtml(bottomNavKey)}</div>`
+    : body;
+  if (!withTabs) return;
+  const topbar = app.querySelector('.shell .topbar');
+  if (topbar) topbar.insertAdjacentHTML('beforeend', burgerHtml());
+  else app.querySelector('.fsg-app').insertAdjacentHTML('afterbegin', mobileHeadHtml());
+  const reportOpen = state.config.reportOpen === true;
+  bindSiteTop(reportOpen);
+  bindBottomNav(reportOpen);
+  bindDrawer();
+}
+function burgerHtml() {
+  return '<button class="fsg-burger" id="fsg-burger" type="button" aria-label="메뉴" aria-expanded="false" aria-controls="fsg-drawer"><i></i><i></i><i></i></button>';
+}
+function mobileHeadHtml() {
+  return `<header class="fsg-mhead">${fsgMarkHtml()}<span class="fsg-mhead-title">회중 야외 봉사 집단</span>${burgerHtml()}</header>`;
+}
+// 휴대폰 햄버거 메뉴 — jw.org 처럼 줄 목록, 분류는 펼치기
+function drawerHtml() {
+  const row = (action, icon, label) => `<button class="fsg-drawer-row" type="button" data-drawer-action="${action}">${iconHtml(icon)}<span>${label}</span></button>`;
+  const group = (key, icon, label) => `<details class="fsg-drawer-group">
+    <summary class="fsg-drawer-row">${iconHtml(icon)}<span>${label}</span><i class="fsg-drawer-caret">${iconHtml('chevron')}</i></summary>
+    <div class="fsg-drawer-sub">${megaMenuHtml(key)}</div>
+  </details>`;
+  const rows = state.g
+    ? [
+      row('home', 'home', '홈'),
+      row('report', 'report', '봉사 보고'),
+      group('assignments', 'calendar', '나의 임명'),
+      group('notices', 'notice', '광고'),
+      group('groups', 'list', '집단 편성표'),
+      group('tools', 'report', '보조 도구')
+    ]
+    : [row('allgroups', 'home', '전체 야외 봉사 집단'), group('tools', 'report', '보조 도구')];
+  if (editorSession) rows.push(group('admin', 'key', '편집자'));
+  else {
+    rows.push(row('admin-role', 'key', '회중 역할자 로그인'));
+    if (state.g) rows.push(row('admin-group', 'user', '감독자 로그인'));
+  }
+  return `<div class="fsg-drawer" id="fsg-drawer" hidden><nav class="fsg-drawer-panel" aria-label="전체 메뉴">${rows.join('')}</nav></div>`;
+}
+function setDrawer(open) {
+  const drawer = document.getElementById('fsg-drawer');
+  if (!drawer) return;
+  drawer.hidden = !open;
+  document.getElementById('fsg-burger')?.setAttribute('aria-expanded', String(open));
+}
+function bindDrawer() {
+  const drawer = document.getElementById('fsg-drawer');
+  const burger = document.getElementById('fsg-burger');
+  if (!drawer || !burger) return;
+  burger.onclick = () => setDrawer(drawer.hidden);
+  drawer.onclick = (event) => { if (event.target === drawer) setDrawer(false); };
+  drawer.querySelectorAll('[data-drawer-action], [data-fsg-action]').forEach((button) => {
+    button.onclick = () => {
+      setDrawer(false);
+      window.scrollTo(0, 0);
+      runFsgAction(button.dataset.drawerAction || button.dataset.fsgAction);
+    };
+  });
+}
+function megaSheetHtml() {
+  return `
+    <section class="fsg-mega" id="fsg-mega" hidden>
+      <button class="fsg-mega-close" id="fsg-mega-close" type="button" aria-label="상세 메뉴 닫기">×</button>
+      <div class="fsg-mega-inner" id="fsg-mega-inner"></div>
+    </section>`;
+}
 function wideShell(inner) { app.innerHTML = `<section class="shell shell-wide">${inner}</section>`; }
 function header() {
   return `<p class="eyebrow"><span style="color:var(--accent)">${esc(displayGroupLabel(state.name))}</span></p>`;
@@ -124,16 +209,13 @@ function siteTopHtml(active = 'home', opts = {}) {
   ];
   return `
     <header class="fsg-topbar">
-      <div class="fsg-brand">${fsgMarkHtml()}<span class="fsg-brand-title">회중 야외 봉사 집단</span></div>
+      <div class="fsg-brand">${fsgMarkHtml()}<span class="fsg-brand-title">회중 야외 봉사 집단</span>${state.g ? `<b class="fsg-brand-group">${esc(displayGroupLabel(state.name))}</b>` : ''}</div>
       <button class="fsg-login ${supervisorDisabled ? 'is-disabled' : ''}" id="go-admin-top" type="button" ${supervisorDisabled ? 'disabled aria-disabled="true" title="집단 화면에서 사용할 수 있습니다."' : ''}>${iconHtml('user')}${supervisorLabel}</button>
     </header>
     ${opts.hideNav ? '' : `<nav class="fsg-nav">
       ${nav.map(([key, label, icon]) => `<button class="${active === key ? 'on' : ''}" type="button" data-fsg-nav="${key}">${iconHtml(icon)}${esc(label)}</button>`).join('')}
     </nav>`}
-    <section class="fsg-mega" id="fsg-mega" hidden>
-      <button class="fsg-mega-close" id="fsg-mega-close" type="button" aria-label="상세 메뉴 닫기">×</button>
-      <div class="fsg-mega-inner" id="fsg-mega-inner"></div>
-    </section>`;
+    ${megaSheetHtml()}`;
 }
 
 function megaLink(action, icon, title, desc, options = {}) {
@@ -188,6 +270,7 @@ function megaMenuHtml(key) {
   if (key === 'assignments') {
     return `<h2>${iconHtml('calendar')}나의 임명</h2>
       <div class="fsg-mega-grid">
+        ${megaLink('my-assignments', 'user', '내 임명 찾기', '내 임명만 날짜순으로 보기')}
         ${megaLink('assignment-hub', 'calendar', '나의 임명 전체', '개인·집단 임명 확인 입구')}
         ${megaLink('mid', 'calendar', '평일 집회 임명표', '프로그램, 사회, 기도, 낭독 임명')}
         ${megaLink('talk', 'notice', '주말 성서공개강연', '사회, 낭독, 마치는 기도 임명')}
@@ -234,52 +317,19 @@ function megaMenuHtml(key) {
         ${megaLink('admin-group', 'user', '감독자 로그인', state.g ? '집단 감독자·보조자 전용' : '집단 화면에서만 사용할 수 있습니다', { disabled: !state.g })}
       </div>`;
   }
-  if (key === 'all') {
-    const adminInner = editorSession
-      ? `<div class="fsg-mega-grid">${loggedInAdminLinks()}</div>`
-      : `<div class="fsg-mega-grid">
-          ${megaLink('admin-role', 'key', '회중 역할자 로그인', '조정자, 서기, 봉사 감독자 등')}
-          ${megaLink('admin-group', 'user', '감독자 로그인', state.g ? '집단 감독자·보조자 전용' : '집단 화면에서만 사용할 수 있습니다', { disabled: !state.g })}
-        </div>`;
-    return `<h2>${iconHtml('grid')}전체 메뉴</h2>
-      <div class="fsg-mega-group">
-        <h3>나의 임명</h3>
-        <div class="fsg-mega-grid">
-          ${megaLink('assignment-hub', 'calendar', '나의 임명 전체', '개인·집단 임명 확인 입구')}
-          ${megaLink('mid', 'calendar', '평일 집회 임명표', '프로그램, 사회, 기도, 낭독 임명')}
-          ${megaLink('talk', 'notice', '주말 성서공개강연', '사회, 낭독, 마치는 기도 임명')}
-          ${megaLink('duty', 'list', '월 단위 개인 임명', '주차, 안내, 연사 음료, 청소 임명')}
-        </div>
-      </div>
-      <div class="fsg-mega-group">
-        <h3>광고 · 안내</h3>
-        <div class="fsg-mega-grid">
-          ${megaLink('notices', 'notice', '광고·안내 전체', '회중 광고와 지부 서신 목록')}
-          ${megaLink('cong', 'notice', '회중 광고', '회중 전체에 내려온 안내')}
-          ${megaLink('branch', 'report', '지부 광고 서신', '첨부 문서와 공지 확인')}
-          ${megaLink('groupnews', 'list', '우리 집단 소식', '집단 성원에게만 전하는 소식')}
-          ${megaLink('visit', 'calendar', '봉사 감독자 방문', '우리 집단 방문 계획')}
-        </div>
-      </div>
-      <div class="fsg-mega-group">
-        <h3>집단 편성표</h3>
-        <div class="fsg-mega-grid">
-          ${megaLink('roster', 'list', '집단 편성표', '집단 구성과 담당자 확인')}
-          ${megaLink('allgroups', 'home', '전체 야외 봉사 집단', '회중 전체 집단 목록')}
-        </div>
-      </div>
-      <div class="fsg-mega-group">
-        <h3>보조 도구</h3>
-        <div class="fsg-mega-grid">
-          ${megaLink('jwscript', 'report', '동영상 자막 추출', 'jw.org 동영상 자막을 개인 연구용 텍스트로 정리')}
-        </div>
-      </div>
-      <div class="fsg-mega-group">
-        <h3>편집자</h3>
-        ${adminInner}
-      </div>`;
-  }
   return '';
+}
+
+// 선택한 탭에 쓰는 꽉 찬 아이콘 (선 아이콘과 같은 모양)
+const NAV_SOLID = {
+  home: ['0 0 24 24', '<path fill="currentColor" stroke="none" d="M12 3 2.4 11.2l1.3 1.5L5 11.6V21.5h5.2v-6h3.6v6H19v-9.9l1.3 1.1 1.3-1.5z"/>'],
+  report: ['0 0 512 512', '<path fill="currentColor" stroke="none" d="M8 4h287l94 94v406H8z"/><path fill="none" stroke="#fff" stroke-width="20" stroke-linecap="round" d="M292 12v88h90M76 301h126M76 346h170M76 391h236M76 435h236"/><path fill="currentColor" stroke="#fff" stroke-width="22" stroke-linejoin="round" d="M262 376l24-76L455 131l55 55-169 169z"/><path fill="none" stroke="#fff" stroke-width="18" d="M415 172l56 56M291 303l49 49"/>'],
+  calendar: ['0 0 24 24', '<rect fill="currentColor" stroke="none" x="3" y="4.5" width="18" height="16.5" rx="1.5"/><path fill="none" stroke="currentColor" stroke-width="2.4" d="M8 2.5v4M16 2.5v4"/><path fill="none" stroke="#fff" stroke-width="1.6" d="M3 10h18M8 15.2l2.3 2.3 5-5"/>'],
+};
+function navSolidIconHtml(name) {
+  if (name === 'notice') return `<span class="fsg-icon nav-solid"><i class="fsg-imgicon" style="--i:url('/ui-icons/megaphone-solid.png')"></i></span>`;
+  const [box, body] = NAV_SOLID[name];
+  return `<span class="fsg-icon nav-solid"><svg viewBox="${box}" aria-hidden="true">${body}</svg></span>`;
 }
 
 function bottomNavHtml(active = 'home') {
@@ -287,10 +337,10 @@ function bottomNavHtml(active = 'home') {
     ['home', '홈', 'home'],
     ['report', '봉사 보고', 'report'],
     ['assignments', '나의 임명', 'calendar'],
-    ['menu', '전체 메뉴', 'grid']
+    ['notices', '광고', 'notice']
   ];
-  return `<nav class="fsg-bottomnav" aria-label="주 메뉴">
-    ${items.map(([key, label, icon]) => `<button class="${active === key ? 'on' : ''}" type="button" data-bottom-nav="${key}">${key === 'report' ? iconImgHtml('report') : iconHtml(icon)}<span>${esc(label)}</span></button>`).join('')}
+  return `<nav class="fsg-bottomnav" aria-label="주 메뉴" data-active="${active}">
+    ${items.map(([key, label, icon]) => `<button class="${active === key ? 'on' : ''}" type="button" data-bottom-nav="${key}"><span class="nav-line">${key === 'report' ? iconImgHtml('report') : key === 'notices' ? iconImgHtml('megaphone') : iconHtml(icon)}</span>${navSolidIconHtml(icon)}<span>${esc(label)}</span></button>`).join('')}
   </nav>`;
 }
 
@@ -298,13 +348,13 @@ function bindBottomNav(reportOpen) {
   document.querySelectorAll('[data-bottom-nav]').forEach((button) => {
     button.onclick = () => {
       const key = button.dataset.bottomNav;
+      setDrawer(false);
+      if (key === 'report' && !reportOpen) return reportClosedToast();
+      window.scrollTo(0, 0);
       if (key === 'home') return goHome();
       if (key === 'assignments') return openAssignmentHub();
-      if (key === 'menu') return showMegaMenu('all');
-      if (key === 'report') {
-        if (reportOpen) return openReportNames();
-        return reportClosedToast();
-      }
+      if (key === 'report') return openReportNames();
+      if (key === 'notices') return openNotices();
     };
   });
 }
@@ -329,7 +379,7 @@ function hideMegaMenu() {
 }
 
 function bindMegaActions() {
-  document.querySelectorAll('[data-fsg-action]').forEach((button) => {
+  document.querySelectorAll('#fsg-mega [data-fsg-action]').forEach((button) => {
     button.onclick = () => {
       hideMegaMenu();
       runFsgAction(button.dataset.fsgAction);
@@ -338,8 +388,14 @@ function bindMegaActions() {
 }
 
 function runFsgAction(action) {
-  if (action === 'report') return state.config.reportOpen ? openReportNames() : document.querySelector('.notice-off')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (action === 'home') return goHome();
+  if (action === 'report') {
+    if (state.config.reportOpen) return openReportNames();
+    const off = document.querySelector('.notice-off');
+    return off ? off.scrollIntoView({ behavior: 'smooth', block: 'center' }) : reportClosedToast();
+  }
   if (action === 'assignment-hub') return openAssignmentHub();
+  if (action === 'my-assignments') return openMyAssignments();
   if (action === 'mid' || action === 'talk' || action === 'duty' || action === 'roster' || action === 'cong' || action === 'branch' || action === 'groupnews' || action === 'visit') return openNoticeByKey(action);
   if (action === 'notices') return openNotices();
   if (action === 'jwscript') return openJwScript();
@@ -373,7 +429,11 @@ function bindSiteTop(reportOpen) {
       const key = button.dataset.fsgNav;
       if (['assignments', 'notices', 'groups', 'tools', 'admin'].includes(key)) return showMegaMenu(key);
       if (key === 'home') return goHome();
-      if (key === 'report') return reportOpen ? openReportNames() : document.querySelector('.notice-off')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      if (key === 'report') {
+        if (reportOpen) return openReportNames();
+        const off = document.querySelector('.notice-off');
+        return off ? off.scrollIntoView({ behavior: 'smooth', block: 'center' }) : reportClosedToast();
+      }
       if (key === 'admin') return openAdminLogin({ scope: 'role' });
     };
   });
@@ -492,11 +552,6 @@ async function hydrateHomeReportSummary() {
 function groupEntries() {
   return Object.entries(GROUP_NAMES).map(([key, name], index) => ({ key, name, label: displayGroupLabel(name), index }));
 }
-function currentGroupPosition() {
-  const entries = groupEntries();
-  const index = entries.findIndex((g) => g.key === state.g);
-  return index >= 0 ? index + 1 : '';
-}
 function siteFooterHtml() {
   const links = groupEntries().map((g) => `<a href="?g=${esc(g.key)}">${esc(g.label)}</a>`).join('');
   return `
@@ -521,6 +576,8 @@ function bindBackButton(handler, id = 'back') {
 
 function enterScreen(screen, params = {}, options = {}) {
   const seq = options.navSeq || ++navSeq;
+  bottomNavKey = bottomNavKeyFor(screen, params);
+  tabRootScreen = screen === 'names' || screen === 'assignmentHub';
   if (!options.fromHistory) {
     const entry = buildHistoryEntry(screen, params);
     const url = buildScreenUrl(state.g, screen, params);
@@ -633,6 +690,9 @@ async function renderFromHistory(rawEntry) {
   try {
     if (entry.screen === 'home') return screenHome(options);
     if (entry.screen === 'jwScript') return openJwScript(options);
+    if (entry.screen === 'myAssignments') return openMyAssignments(options);
+    if (entry.screen === 'assignmentHub') return openAssignmentHub(options);
+    if (entry.screen === 'meetingAssignmentHub') return openMeetingAssignmentHub(options);
     if (entry.screen === 'names') return openReportNames(options);
     if (entry.screen === 'reportDone') return renderReportDone(options);
     if (entry.screen === 'reportForm') {
@@ -725,6 +785,13 @@ function bindHeroCustomControls() {
   }
 }
 
+function homeCardHtml(feature, icon, title, sub) {
+  return `<button class="jw-card" type="button" data-home-feature="${feature}">
+    <span class="jw-tile">${icon}</span>
+    <span class="jw-card-text"><b>${title}</b><small>${sub}</small></span>
+  </button>`;
+}
+
 function screenHome(options = {}) {
   enterScreen('home', {}, { replace: true, ...options });
   if (!options.fromHistory) appHistoryDepth = 0;
@@ -738,7 +805,9 @@ function screenHome(options = {}) {
   const heroImage = heroBgUrl();
   wideShell(`
     <div class="fsg-site has-bottomnav">
-      ${siteTopHtml('home', { hideNav: true })}
+      ${mobileHeadHtml()}
+      <div class="fsg-desk">${siteTopHtml('home')}</div>
+      ${newNoticeBannerHtml()}
       <section class="fsg-hero">
         <div class="fsg-hero-visual" style="background-image:linear-gradient(90deg, rgba(255,255,255,.16), rgba(255,255,255,0) 38%, rgba(0,0,0,.08)), url(&quot;${esc(heroImage)}&quot;)">
           <div class="fsg-hero-tools">
@@ -754,67 +823,45 @@ function screenHome(options = {}) {
           <div class="fsg-group-strip">
             <span>${esc(congNameLabel())}</span>
             <strong>${esc(displayGroupLabel(state.name))}</strong>
-            <em>전체 ${groupEntries().length}개 집단 중 ${esc(currentGroupPosition() || '-')}번</em>
           </div>
           <h1>오늘의 봉사와 임명을 한눈에 확인하세요</h1>
           <p>성원은 온라인 봉사 보고를 제출하고, 자신에게 배정된 봉사·청소·집회 관련 임명을 확인할 수 있습니다.</p>
+          <button class="jw-button" type="button" data-home-feature="report">${open ? '봉사 보고' : '보고 기간 안내'}</button>
         </div>
       </section>
       <main class="fsg-home">
-        ${newNoticeBannerHtml()}
-        <button class="home-card home-assignment" type="button" data-home-feature="assignment-hub">
-          <span class="home-card-title">이번 주 나의 임명</span>
-          <span class="home-card-body">
-            <span class="home-round-icon">${iconHtml('clipboard')}</span>
-            <span class="home-card-text"><b>이번 주 임명 확인</b><span>역할자가 입력한 임명표에서 이번 주 해당 내용을 확인합니다.</span></span>
-          </span>
-          <span class="home-chevron">${iconHtml('chevron')}</span>
-        </button>
-        <button class="home-card home-report ${open ? 'is-open' : 'is-closed'}" type="button" data-home-feature="report">
-          <span class="home-report-icon">${iconImgHtml('report')}</span>
-          <span class="home-report-text"><b>봉사 보고</b><em>${open ? '이번 달 봉사 보고 제출' : '보고 기간 안내'}</em></span>
-          <span class="home-chevron">${iconHtml('chevron')}</span>
-        </button>
-        <h2 class="home-section-title">최근 안내</h2>
-        <button class="home-card notice-card home-daily" id="go-daily-text" type="button">
-          <span class="notice-icon">${iconImgHtml('book')}</span>
-          <span class="notice-divider"></span>
-          <span class="notice-text"><em>${esc(dateLabel)}</em><b>오늘의 성구와 해설 보기</b></span>
-          <span class="home-chevron">${iconHtml('chevron')}</span>
-        </button>
-        <h2 class="home-section-title">집단 공지</h2>
-        <div class="notice-list">
-          <button class="home-card notice-card" type="button" data-home-feature="assignment-meetings">
-            <span class="notice-icon">${iconImgHtml('megaphone')}</span>
-            <span class="notice-divider"></span>
-            <span class="notice-text"><b>평일 집회 · 공개강연 임명</b><small>사회, 낭독, 기도, 프로그램 임명 확인</small></span>
-            <span class="home-chevron">${iconHtml('chevron')}</span>
-          </button>
-          <button class="home-card notice-card" type="button" data-home-feature="assignment-monthly">
-            <span class="notice-icon">${iconHtml('calendar')}</span>
-            <span class="notice-divider"></span>
-            <span class="notice-text"><b>월 단위 개인 임명</b><small>주차, 안내, 연사 음료 확인</small></span>
-            <span class="home-chevron">${iconHtml('chevron')}</span>
-          </button>
-          <button class="home-card notice-card" type="button" data-home-feature="assignment-group">
-            <span class="notice-icon">${iconImgHtml('people')}</span>
-            <span class="notice-divider"></span>
-            <span class="notice-text"><b>우리 집단 임명</b><small>집단별 청소 임명 확인</small></span>
-            <span class="home-chevron">${iconHtml('chevron')}</span>
-          </button>
-        </div>
+        <section class="jw-sect">
+          <div class="jw-sect-head"><h2>나의 임명</h2><button class="jw-more" type="button" data-home-feature="assignment-hub">더 보기</button></div>
+          <div class="jw-cards">
+            ${homeCardHtml('assignment-mine', iconHtml('user'), '내 임명 찾기', '내 이름의 임명만 날짜순으로 모아 보기')}
+            ${homeCardHtml('assignment-meetings', iconImgHtml('megaphone'), '평일 집회 · 공개강연 임명', '사회, 낭독, 기도, 프로그램 임명 확인')}
+            ${homeCardHtml('assignment-monthly', iconHtml('calendar'), '월 단위 개인 임명', '주차, 안내, 연사 음료 확인')}
+            ${homeCardHtml('assignment-group', iconImgHtml('people'), '우리 집단 임명', '집단별 청소 임명 확인')}
+          </div>
+        </section>
+        <section class="jw-sect">
+          <div class="jw-sect-head"><h2>최근 안내</h2></div>
+          <div class="jw-cards">
+            <button class="jw-card" id="go-daily-text" type="button">
+              <span class="jw-tile">${iconImgHtml('book')}</span>
+              <span class="jw-card-text"><em>${esc(dateLabel)}</em><b>오늘의 성구와 해설 보기</b></span>
+            </button>
+          </div>
+        </section>
         ${reportStatusBox}
       </main>
+      ${drawerHtml()}
       ${bottomNavHtml('home')}
     </div>
   `);
   bindSiteTop(open);
   bindBottomNav(open);
+  bindDrawer();
   bindHeroCustomControls();
   const dailyBtn = document.getElementById('go-daily-text');
   if (dailyBtn) dailyBtn.onclick = () => window.open(dailyTextUrl, '_blank', 'noopener,noreferrer');
-  const nb = document.getElementById('new-notice');
-  if (nb) nb.onclick = () => state.newNotices.length === 1 ? openNoticeDetail(state.newNotices[0]) : openNotices();
+  bindNewNoticeStrip();
+  showNewNoticeStrip();
   bindHomeFeatureGrid(open);
   bindHomeReportStatus();
   hydrateHomeReportSummary();
@@ -850,6 +897,7 @@ function bindHomeFeatureGrid(reportOpen) {
       const feature = button.dataset.homeFeature;
       if (feature === 'notices') return openNoticeByKey('cong');
       if (feature === 'assignment-hub') return openAssignmentHub();
+      if (feature === 'assignment-mine') return openMyAssignments();
       if (feature === 'assignment-meetings') return openMeetingAssignmentHub();
       if (feature === 'assignment-monthly' || feature === 'assignment-group') return openNoticeByKey('duty');
       if (feature === 'roster' || feature === 'groups') return openNoticeByKey('roster');
@@ -863,17 +911,17 @@ function bindHomeFeatureGrid(reportOpen) {
   });
 }
 
-async function hydrateHomeFeatureGrid(reportOpen) {
-  if (state.notices) return;
-  try {
-    await ensureNotices();
-    const target = document.getElementById('home-feature-wrap');
-    if (!target) return;
-    target.outerHTML = homeFeatureGridHtml(reportOpen);
-    bindHomeFeatureGrid(reportOpen);
-  } catch {
-    // 홈 기능 모음은 보조 영역이므로 안내 로드 실패가 홈 진입을 막지 않게 둔다.
-  }
+function bindNewNoticeStrip() {
+  const nb = document.getElementById('new-notice');
+  if (nb) nb.onclick = () => state.newNotices.length === 1 ? openNoticeDetail(state.newNotices[0]) : openNotices();
+}
+// 앱을 처음 열었을 때도 새 광고 띠가 보이도록, 광고를 읽은 뒤 띠만 끼워 넣는다.
+async function showNewNoticeStrip() {
+  try { await ensureNotices(); } catch { return; } // 광고를 못 읽어도 홈은 그대로 둔다
+  const hero = document.querySelector('.fsg-site .fsg-hero');
+  if (!hero || document.getElementById('new-notice')) return;
+  hero.insertAdjacentHTML('beforebegin', newNoticeBannerHtml());
+  bindNewNoticeStrip();
 }
 
 async function openGroupNewsFromHome() {
@@ -907,6 +955,10 @@ async function openAssignmentHub(options = {}) {
       <h1>나의 임명</h1>
       <p class="lead muted">자신의 이름이 배정된 임명표를 선택해서 확인하세요.</p>
       <div class="assignment-hub-grid">
+        <button class="assignment-hub-card mine-entry" type="button" id="mine-entry">
+          <b>내 임명 찾기</b>
+          <span>내 이름의 임명만 날짜순으로 모아 보기</span>
+        </button>
         ${assignmentHubCard('mid', '평일 집회 임명표', '프로그램, 사회, 기도, 낭독 관련 임명 확인')}
         ${assignmentHubCard('talk', '주말 성서공개강연', '사회, 낭독, 마치는 기도 임명 확인')}
         ${assignmentHubCard('duty', '월 단위 개인 임명', '주차, 안내, 연사 음료, 봉사·청소 임명 확인')}
@@ -919,6 +971,112 @@ async function openAssignmentHub(options = {}) {
     document.querySelectorAll('[data-assignment-key]').forEach((b) => {
       b.onclick = () => openNoticeByKey(b.dataset.assignmentKey);
     });
+    document.getElementById('mine-entry').onclick = () => openMyAssignments();
+  } catch (e) {
+    screenError(e);
+  }
+}
+
+// 내 임명 찾기: 고른 이름은 이 휴대폰에만 기억한다(집단별).
+const myNameKey = () => `ddcn_my_name:${state.g}`;
+function readMyName() {
+  try { return localStorage.getItem(myNameKey()) || ''; } catch { return ''; }
+}
+function writeMyName(name) {
+  try { name ? localStorage.setItem(myNameKey(), name) : localStorage.removeItem(myNameKey()); } catch {}
+}
+
+function mineResultHtml(found) {
+  const row = (item, when, sub) => `<button class="mine-row" type="button" data-mine-open="${esc(item.open)}">
+    <span class="mine-when">${esc(when)}</span>
+    <span class="mine-role"><b>${esc(item.role)}</b>${sub ? `<small>${esc(sub)}</small>` : ''}</span>
+  </button>`;
+  const block = (title, rows) => rows ? `<h2 class="mine-head">${esc(title)}</h2><div class="mine-list">${rows}</div>` : '';
+  const months = [...new Set(found.dated.map((d) => d.month))];
+  const dated = months.map((ym) => block(
+    `${ym.slice(0, 4)}년 ${Number(ym.slice(5, 7))}월`,
+    found.dated.filter((d) => d.month === ym)
+      .map((d) => row(d, d.when, [d.source, d.detail].filter(Boolean).join(' · '))).join('')
+  )).join('');
+  return `
+    ${dated || '<p class="mine-empty">날짜가 정해진 임명은 아직 없습니다.</p>'}
+    ${block('매주 맡는 임명', found.weekly.map((d) => row(d, d.detail, '')).join(''))}
+    ${block('계속 맡는 임명', found.ongoing.map((d) => row(d, '상시', d.detail)).join(''))}
+    ${block('우리 집단 청소', found.cleaning.map((d) => row(d, `${Number(d.month.slice(5, 7))}월`, '')).join(''))}
+    <p class="mine-note">임명표에 적힌 이름으로 찾은 결과입니다. 자세한 내용은 눌러서 임명표를 확인하세요.</p>`;
+}
+
+async function openMyAssignments(options = {}) {
+  const seq = enterScreen('myAssignments', {}, options);
+  const title = subHeader('내 임명 찾기', { showHome: true });
+  const back = () => goBack(() => openAssignmentHub({ replace: true }));
+  const bindNav = () => { bindTopbar(back); bindBackButton(back); };
+  shell(`${title}<h1>내 임명 찾기</h1><p class="lead muted">불러오는 중…</p>`);
+  bindTopbar(back);
+  try {
+    await ensureMembers();
+    if (!isActiveNav(seq)) return;
+
+    const pickName = () => {
+      const grid = state.members.map((m, i) => `<button class="name" type="button" data-mine-name="${i}">${esc(m.name)}</button>`).join('');
+      shell(`${title}<h1>내 임명 찾기</h1>
+        <p class="lead muted">본인의 이름을 눌러 주세요. 이 휴대폰에 기억해 둡니다.</p>
+        <div class="names">${grid || '<p class="lead muted">명단이 없습니다.</p>'}</div>
+        ${backButtonHtml('assignments')}`);
+      bindNav();
+      document.querySelectorAll('[data-mine-name]').forEach((b) => {
+        b.onclick = () => {
+          const name = state.members[+b.dataset.mineName].name;
+          writeMyName(name);
+          showMine(name);
+        };
+      });
+    };
+
+    const showMine = async (name) => {
+      shell(`${title}<h1>내 임명 찾기</h1><p class="lead muted">${esc(name)} 님의 임명을 찾는 중…</p>`);
+      bindTopbar(back);
+      const [notices, talks, items, group] = await Promise.allSettled([
+        ensureNotices(), getTalks(), getCongNoticeItems(CONG_NOTICE_KEY), getGroup(state.g)
+      ]);
+      if (!isActiveNav(seq)) return;
+      const failed = [notices, talks, items].some((r) => r.status === 'rejected');
+      const notice = (key) => (state.notices || []).find((n) => (n.id || n.key) === key);
+      const savedAt = (n) => {
+        const ms = noticeUpdatedAtMillis(n?.updatedAt);
+        return ms ? new Date(ms) : new Date();
+      };
+      const mid = notice('mid');
+      const duty = notice('duty');
+      const found = findMyAssignments({
+        name,
+        group: state.g,
+        congName: congNameLabel(),
+        groupLabel: displayGroupLabel((group.status === 'fulfilled' && group.value?.name) || state.name),
+        mid: mid && { body: mid.body, savedAt: savedAt(mid) },
+        duty: duty && { data: parseDutyData(duty.bodyJson), savedAt: savedAt(duty) },
+        talks: talks.value || [],
+        items: items.value || []
+      });
+      shell(`${title}<h1>내 임명 찾기</h1>
+        <div class="mine-who"><span><b>${esc(name)}</b> 님의 앞으로의 임명</span><button class="mine-change" type="button" id="mine-change">이름 바꾸기</button></div>
+        ${failed ? '<p class="mine-warn">일부 임명표를 불러오지 못했습니다. 잠시 후 다시 열어 주세요.</p>' : ''}
+        ${mineResultHtml(found)}
+        ${backButtonHtml('assignments')}`);
+      bindNav();
+      document.getElementById('mine-change').onclick = () => { writeMyName(''); pickName(); };
+      document.querySelectorAll('[data-mine-open]').forEach((b) => {
+        b.onclick = () => {
+          const key = b.dataset.mineOpen;
+          const item = (items.value || []).find((i) => i.id === key);
+          return item ? openCongNoticeItem(item, { key: CONG_NOTICE_KEY }) : openNoticeByKey(key);
+        };
+      });
+    };
+
+    const saved = readMyName();
+    if (saved && state.members.some((m) => m.name === saved)) await showMine(saved);
+    else pickName();
   } catch (e) {
     screenError(e);
   }
@@ -1126,8 +1284,9 @@ function downloadJwScriptOutput() {
 }
 function newNoticeBannerHtml() {
   if (!state.newNotices.length) return '';
-  return `<button class="new-notice-banner" id="new-notice">
-    <span>${esc(buildNewNoticeMessage(state.newNotices))}</span>
+  const headline = buildNewNoticeMessage(state.newNotices).replace(/^🆕\s*/u, '').replace(/가 새로 올라왔어요$/u, '');
+  return `<button class="new-notice-banner" id="new-notice" type="button">
+    <span><b>새 광고</b> | ${esc(headline)}</span>${iconHtml('chevron')}
   </button>`;
 }
 
@@ -1186,6 +1345,7 @@ async function openReportNames(options = {}) {
 // 오클릭 방지 — 이름 선택 후 본인 확인 단계 (봉사 보고는 본인만 제출)
 function confirmReportName(member) {
   if (!member) return openReportNames({ replace: true });
+  tabRootScreen = false;
   shell(`
     ${subHeader('본인 확인', { showHome: true })}
     <h1>${esc(member.name)} 님이 맞나요?</h1>
@@ -1195,7 +1355,7 @@ function confirmReportName(member) {
       <button class="big" id="confirm-no">아니요, 다시 선택</button>
     </div>
   `);
-  bindTopbar(() => goBack(() => openReportNames({ replace: true })));
+  bindTopbar(() => openReportNames({ replace: true })); // 방문 기록이 없는 화면
   document.getElementById('confirm-yes').onclick = () => openReportForm(member);
   document.getElementById('confirm-no').onclick = () => openReportNames({ replace: true });
 }
@@ -1692,6 +1852,7 @@ async function openGroupNewsNotice(n) {
       <div id="post-pages"></div>
       ${backButtonHtml('list')}`);
     bindNav();
+    if (fromList) { bindTopbar(renderList); bindBackButton(renderList); }
     const tolist = document.getElementById('tolist');
     if (tolist) tolist.onclick = renderList;
     // 첨부 이미지(포스터·사진) — 글을 먼저 보여 주고 이미지는 뒤따라 채운다
@@ -1995,7 +2156,8 @@ function devPicker() {
     </a>`).join('');
   wideShell(`
     <div class="fsg-site">
-      ${siteTopHtml('groups')}
+      ${mobileHeadHtml()}
+      <div class="fsg-desk">${siteTopHtml('groups')}</div>
       <section class="fsg-index-hero">
         <div class="eyebrow">${esc(congNameLabel())}</div>
         <h1>야외 봉사 집단 목록</h1>
@@ -2009,9 +2171,11 @@ function devPicker() {
         </section>
       </main>
       ${siteFooterHtml()}
+      ${drawerHtml()}
     </div>
   `);
   bindSiteTop(false);
+  bindDrawer();
 }
 
 async function loadGroupNames() {
